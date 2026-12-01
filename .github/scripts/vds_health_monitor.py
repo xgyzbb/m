@@ -193,27 +193,26 @@ def main():
     previous = load_state()
     current = stable_check()
     force = os.environ.get("FORCE_NOTIFY", "0") == "1"
-    message = build_message(previous, current, force)
-    if not message:
-        print(f"VDS status unchanged: {current['status']}")
-        return 0
-    if not send_telegram(message):
+    # Scheduled SSH and TCP checks are diagnostics. The client probe owns availability alerts.
+    if force and not send_telegram(build_message(previous, current, force=True)):
         print("Telegram notification failed; state was not advanced")
         return 1
-    STATE_PATH.write_text(
-        json.dumps(
-            {
-                "status": current["status"],
-                "boot_id": current.get("boot_id", ""),
-                "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    print(f"Telegram notification sent for VDS state: {current['status']}")
+    status = current["status"]
+    boot_id = current.get("boot_id", "")
+    changed = status != previous.get("status") or boot_id != previous.get("boot_id", "")
+    if changed:
+        state = {
+            "status": status,
+            "boot_id": boot_id,
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if force:
+        print(f"Telegram notification sent for VDS state: {status}")
+    elif changed:
+        print(f"VDS diagnostic status changed: {status}")
+    else:
+        print(f"VDS status unchanged: {status}")
     return 0
 
 
