@@ -1,0 +1,65 @@
+name: Lisa Cloud Connectivity
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: lisa-cloud-connectivity
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Refresh probe state
+        run: git pull --ff-only origin main
+
+      - name: Cache verified mihomo release archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/lisa-mihomo-v1.19.33.gz
+          key: lisa-mihomo-linux-amd64-1.19.33-132f6f3e
+
+      - name: Prepare pinned probe client
+        run: |
+          archive="$RUNNER_TEMP/lisa-mihomo-v1.19.33.gz"
+          if [ ! -s "$archive" ]; then
+            curl -fsSL --retry 2 --max-time 45 \
+              https://github.com/MetaCubeX/mihomo/releases/download/v1.19.33/mihomo-linux-amd64-v1.19.33.gz \
+              -o "$archive"
+          fi
+          printf '%s  %s\n' 132f6f3edf9a65e62f04853aed3358472e0b2b7666daa8419edfa2ddf5bb6323 "$archive" \
+            | sha256sum --check --status
+          gzip -dc "$archive" > "$RUNNER_TEMP/lisa-mihomo"
+          chmod 700 "$RUNNER_TEMP/lisa-mihomo"
+
+      - name: Verify Reality and Hy2 via HTTPS
+        env:
+          LISA_CLOUD_PROXIES: ${{ secrets.LISA_CLOUD_PROXIES }}
+          LISA_CLOUD_NTFY_TOPIC: ${{ secrets.LISA_CLOUD_NTFY_TOPIC }}
+          OBSERVE_ONLY: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+        run: python3 -B .github/scripts/lisa_cloud_probe.py "$RUNNER_TEMP/lisa-mihomo"
+
+      - name: Save incident transition
+        if: github.event_name == 'schedule'
+        run: |
+          state=.github/lisa-cloud-probe-state.json
+          [ -f "$state" ] || exit 0
+          git add "$state"
+          git diff --cached --quiet && exit 0
+          git -c user.name=lisa-cloud-probe \
+              -c user.email=lisa-cloud-probe@users.noreply.github.com \
+              commit -m 'Update Lisa cloud probe status'
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 2
+          done
+          exit 1
