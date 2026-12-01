@@ -140,17 +140,23 @@ def previous_status():
         return "unknown"
 
 
+def publish_ntfy(topic, title, message, priority, *, cache=True):
+    payload = json.dumps({"topic": topic, "title": title, "message": message, "priority": priority},
+                         ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if not cache:
+        headers["Cache"] = "no"
+    code, response = read_json("https://ntfy.sh/", timeout=12, data=payload, headers=headers)
+    return code == 200 and response.get("event") == "message" and response.get("topic") == topic and bool(response.get("id"))
+
+
 def send_alert(topic):
     now = datetime.now(ZoneInfo("America/New_York")).strftime("%m 月 %d 日 %H:%M")
     message = (
         f"美东 {now}，GitHub 云端连续两轮测试 Reality 和 Hy2 均未通过 HTTPS 检查，"
         "同一探针的直连对照通过。"
     )
-    payload = json.dumps({"topic": topic, "title": "Lisa VPS 云端连接告警", "message": message, "priority": 4},
-                         ensure_ascii=False).encode("utf-8")
-    code, response = read_json("https://ntfy.sh/", timeout=12, data=payload,
-                               headers={"Content-Type": "application/json"})
-    return code == 200 and response.get("event") == "message" and response.get("topic") == topic and bool(response.get("id"))
+    return publish_ntfy(topic, "Lisa VPS 云端连接告警", message, 4)
 
 
 def main():
@@ -163,11 +169,13 @@ def main():
         status, readings = "unknown", {}
     print(f"Cloud probe result: {status}")
     if observe:
-        code, health = read_json("https://ntfy.sh/v1/health", timeout=10)
-        ntfy_ok = code == 200 and health.get("healthy") is True
-        print(f"ntfy.sh reachable: {ntfy_ok}")
         both_ok = all(readings.get(name) == "ok" for name in NAMES.values())
-        return 0 if both_ok and ntfy_ok else 1
+        delivered = both_ok and publish_ntfy(
+            "lisa-test-" + secrets.token_hex(16),
+            "Lisa cloud probe test", "Isolated transport check.", 2, cache=False,
+        )
+        print(f"Isolated ntfy test accepted: {delivered}")
+        return 0 if delivered else 1
     if status == "unknown" or status == previous_status():
         return 0
     if status == "down":
