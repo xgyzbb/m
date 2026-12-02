@@ -2,8 +2,17 @@ name: Lisa Cloud Connectivity
 
 on:
   schedule:
-    - cron: '3-58/5 * * * *'
+    - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
+  workflow_run:
+    workflows: [VDS Health Monitor]
+    branches: [main]
+    types: [in_progress, completed]
   workflow_dispatch:
+    inputs:
+      observe_only:
+        description: Verify both nodes and send only an isolated ntfy test
+        type: boolean
+        default: true
 
 concurrency:
   group: lisa-cloud-connectivity
@@ -14,11 +23,13 @@ permissions:
 
 jobs:
   probe:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Refresh probe state
@@ -47,11 +58,11 @@ jobs:
         env:
           LISA_CLOUD_PROXIES: ${{ secrets.LISA_CLOUD_PROXIES }}
           LISA_CLOUD_NTFY_TOPIC: ${{ secrets.LISA_CLOUD_NTFY_TOPIC }}
-          OBSERVE_ONLY: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+          OBSERVE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.observe_only && '1' || '0' }}
         run: python3 -B .github/scripts/lisa_cloud_probe.py "$RUNNER_TEMP/lisa-mihomo"
 
       - name: Save incident transition
-        if: github.event_name == 'schedule'
+        if: github.event_name != 'workflow_dispatch' || inputs.observe_only == false
         run: |
           state=.github/lisa-cloud-probe-state.json
           [ -f "$state" ] || exit 0
