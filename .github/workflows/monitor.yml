@@ -37,12 +37,6 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      # 站点4 需要真实浏览器过 Cloudflare 挑战；装不上也不致命（monitor.py 会自动退回普通请求）
-      - name: Install Playwright Chromium (for site 4)
-        run: |
-          pip install playwright
-          playwright install --with-deps chromium
-
       - name: Monitor loop (every 5 min for ~5h)
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
@@ -59,8 +53,6 @@ jobs:
           S2_MIN_AMOUNT: ${{ secrets.S2_MIN_AMOUNT }}
           S3_PAGE: ${{ secrets.S3_PAGE }}
           S3_MIN_AMOUNT: ${{ secrets.S3_MIN_AMOUNT }}
-          S4_PAGE: ${{ secrets.S4_PAGE }}
-          S4_MIN_AMOUNT: ${{ secrets.S4_MIN_AMOUNT }}
           S5_API: ${{ secrets.S5_API }}
           S5_PAGE: ${{ secrets.S5_PAGE }}
           S5_COOKIE: ${{ secrets.S5_COOKIE }}
@@ -72,12 +64,10 @@ jobs:
           S7_OOS_STOCK: ${{ secrets.S7_OOS_STOCK }}
           S2_EXCLUDE_AMOUNTS: ${{ secrets.S2_EXCLUDE_AMOUNTS }}
           S3_EXCLUDE_AMOUNTS: ${{ secrets.S3_EXCLUDE_AMOUNTS }}
-          S4_EXCLUDE_AMOUNTS: ${{ secrets.S4_EXCLUDE_AMOUNTS }}
           ONLY_SITES: ${{ secrets.ONLY_SITES }}
           S1_LABEL: ${{ secrets.S1_LABEL }}
           S2_LABEL: ${{ secrets.S2_LABEL }}
           S3_LABEL: ${{ secrets.S3_LABEL }}
-          S4_LABEL: ${{ secrets.S4_LABEL }}
           S5_LABEL: ${{ secrets.S5_LABEL }}
           S6_LABEL: ${{ secrets.S6_LABEL }}
           S7_LABEL: ${{ secrets.S7_LABEL }}

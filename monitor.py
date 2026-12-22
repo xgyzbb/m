@@ -5,11 +5,11 @@
 站点1：商品 JSON API —— 任一规格有货即提醒。
 站点2：页面内嵌商品 JSON —— 面额 >= 阈值 的单品『有货』即提醒（忽略套餐 bundle）。
 站点3：服务端渲染页面的单选项 —— 面额 >= 阈值 的选项『有货』（无 disabled）即提醒。
-站点4：列表页 —— 页面上『出现』面额 >= 阈值 即提醒（按面额去重：消失后再出现会再报）。
+站点4：已永久退出库存监控，保留编号兼容旧配置。
 站点5：需登录的签名 JSON API（cookie + FNV 签名头）—— 任一规格有货即提醒。
 站点6：mtcgame 国家列表（Next.js 内嵌 JSON）—— 出现含关键词(默认 Nigeria)的『新选项』即提醒。
 站点7：aifuns 单品页 —— 该站特殊：库存显示为 1 实为无货；解析到库存 ≠ 1 才提醒（售罄→有货去重）。
-S2/S3/S4_EXCLUDE_AMOUNTS：各站即使 ≥阈值 也排除的面额（如 Digiseller 排除 9900），逐站独立。
+S2/S3_EXCLUDE_AMOUNTS：各站即使 ≥阈值 也排除的面额（如 Digiseller 排除 9900），逐站独立。
 各站均按『售罄→有货』去重：有货才报一次，持续有货不重复；无命中静默不发。
 某站点抓取失败则跳过且不改写其状态（不误报）。
 
@@ -17,7 +17,6 @@ S2/S3/S4_EXCLUDE_AMOUNTS：各站即使 ≥阈值 也排除的面额（如 Digis
   邮件：SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD EMAIL_FROM EMAIL_TO [SMTP_USE_SSL]
   Telegram(档位①推送)：TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID
   目标：S1_API S1_PAGE S2_PAGE S2_CATEGORY [S2_MIN_AMOUNT=10000] S3_PAGE [S3_MIN_AMOUNT=10000]
-        S4_PAGE [S4_MIN_AMOUNT=10000]
         站点6：S6_PAGE [S6_KEYWORD=nigeria] [S6_LABEL=站点6]
         站点7：S7_PAGE [S7_OOS_STOCK=1] [S7_LABEL=站点7]
   标签：[S1_LABEL=站点1] [S2_LABEL=站点2] [S3_LABEL=站点3] [S4_LABEL=站点4]
@@ -82,7 +81,7 @@ S2_CATEGORY = os.getenv("S2_CATEGORY", "")
 S2_MIN_AMOUNT = _int_env("S2_MIN_AMOUNT", 10000)
 S3_PAGE = os.getenv("S3_PAGE", "")
 S3_MIN_AMOUNT = _int_env("S3_MIN_AMOUNT", 10000)
-S4_PAGE = os.getenv("S4_PAGE", "")
+S4_PAGE = ""
 S4_MIN_AMOUNT = _int_env("S4_MIN_AMOUNT", 10000)
 # 站点5：需登录的签名 JSON API（cookie + FNV 签名头）；任一规格有货即提醒
 S5_API = os.getenv("S5_API", "")
@@ -115,7 +114,6 @@ def _amounts_env(name: str) -> set[int]:
 
 S2_EXCLUDE = _amounts_env("S2_EXCLUDE_AMOUNTS")  # SEAGM
 S3_EXCLUDE = _amounts_env("S3_EXCLUDE_AMOUNTS")  # Digiseller(Kinguin)：排除 9900
-S4_EXCLUDE = _amounts_env("S4_EXCLUDE_AMOUNTS")  # BuySellVouchers
 
 
 def _amount_wanted(amount: int, min_amount: int, exclude: set[int]) -> bool:
@@ -287,55 +285,7 @@ def check_s3(prev_in_stock: list[int]) -> tuple[list[dict], list[int]]:
     return new_alerts, sorted(instock.keys())
 
 
-# ---------- 站点 4（列表页：出现 >=阈值 面额即报）----------
 _CF_MARKERS = ("just a moment", "attention required", "cf-challenge", "enable javascript and cookies")
-
-
-def _fetch_html_browser(url: str, timeout_ms: int = 30000) -> str | None:
-    """用 Playwright 无头 chromium 抓取（执行 JS、过 Cloudflare 挑战）。
-    不可用（未安装/失败）时返回 None，调用方退回普通请求。仅本机需要。"""
-    try:
-        from playwright.sync_api import sync_playwright
-    except Exception:  # noqa: BLE001 —— 云端未装 playwright
-        return None
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            try:
-                page = browser.new_page(user_agent=UA, locale="en-US")
-                page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-                try:  # 让 Cloudflare 挑战通过 + AJAX 商品渲染
-                    page.wait_for_load_state("networkidle", timeout=20000)
-                except Exception:  # noqa: BLE001
-                    pass
-                page.wait_for_timeout(2500)
-                return page.content()
-            finally:
-                browser.close()
-    except Exception as e:  # noqa: BLE001
-        logger.info("站点4 Playwright 抓取失败：%s", e)
-        return None
-
-
-def check_s4(prev_present: list[int]) -> tuple[list[dict], list[int]]:
-    """返回 (新出现的 >=阈值 面额告警, 当前页面上 >=阈值 的面额列表)。抓取/拦截失败抛异常。"""
-    html = _fetch_html_browser(S4_PAGE)  # 本机：用浏览器过 Cloudflare
-    used_browser = html is not None
-    if not html:  # 云端/无 playwright：退回普通请求（best-effort）
-        r = requests.get(S4_PAGE, headers={"User-Agent": UA}, timeout=TIMEOUT)
-        r.raise_for_status()
-        html = r.text
-    low = html.lower()
-    if any(k in low for k in _CF_MARKERS):  # 仍是挑战/拦截页 → 抛错跳过，不误判为无货
-        raise RuntimeError("站点4被 Cloudflare 拦截，跳过本轮")
-    amounts = {int(m.group(1).replace(",", "")) for m in AMOUNT_RE.finditer(html)}
-    # 浏览器拿到真实页时，空 NGN = 当前确无 NGN 商品（正常，0 结果）；普通请求空 NGN 多半被挡 → 抛错
-    if not amounts and not used_browser:
-        raise RuntimeError("站点4未解析到任何面额（可能被拦截）")
-    present = sorted(a for a in amounts if _amount_wanted(a, S4_MIN_AMOUNT, S4_EXCLUDE))
-    prev = set(prev_present or [])
-    new_alerts = [{"name": f"{a} NGN", "amount": a} for a in present if a not in prev]
-    return new_alerts, present
 
 
 # ---------- 站点 5（需登录的签名 JSON API：任一规格有货）----------
@@ -937,18 +887,8 @@ def main() -> int:
         except Exception as e:  # noqa: BLE001
             logger.error("站点3抓取失败，跳过：%s", e)
 
+    # Keep the legacy notification argument empty; site 4 is retired.
     s4_alerts: list[dict] = []
-    s4_now = state.get("s4_in_stock", [])
-    s4_ok = False
-    if _site_on("4") and S4_PAGE:
-        try:
-            s4_alerts, s4_now = check_s4(state.get("s4_in_stock", []))
-            s4_ok = True
-            logger.info(
-                "站点4：当前≥%d出现 %d 个，新出现 %d 个", S4_MIN_AMOUNT, len(s4_now), len(s4_alerts)
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.error("站点4抓取失败，跳过：%s", e)
 
     s5_alerts: list[dict] = []
     s5_now = state.get("s5_in_stock", [])
@@ -1042,8 +982,6 @@ def main() -> int:
         state["s2_in_stock"] = s2_now
     if s3_ok:
         state["s3_in_stock"] = s3_now
-    if s4_ok:
-        state["s4_in_stock"] = s4_now
     if s5_ok:
         state["s5_in_stock"] = s5_now
     if s6_ok:
